@@ -1,0 +1,29 @@
+@import "tailwindcss";
+
+:root {
+  --bg: #0f171a;
+  --surface: #162228;
+  --surface-elevated: #1d2e36;
+  --slate: #315762;
+  --border: #253b44;
+  --primary: #e9631a;
+  --primary-hover: #f27430;
+  --text: #efefef;
+  --text-muted: #a8bdc4;
+  --success: #22c55e;
+  --error: #ef4444;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  background-color: var(--bg);
+  color: var(--text);
+  margin: 0;
+  padding: 0;
+  min-height: 100dvh;
+  -webkit-font-smoothing: antialiased;
+}

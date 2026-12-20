@@ -1,0 +1,10 @@
+{
+  "name": "CoreLoop",
+  "short_name": "CoreLoop",
+  "description": "Plataforma móvil de aprendizaje interactivo BYOAI",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0F171A",
+  "theme_color": "#E9631A",
+  "orientation": "portrait"
+}
