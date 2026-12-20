@@ -1,0 +1,168 @@
+{
+  "nombre": "Load Balancers L4 vs L7 en Producción",
+  "descripcion": "Domina a fondo cómo escalar tu backend detrás de un Load Balancer: mecánica de red, health checks, terminación TLS y la trampa de las sesiones en RAM.",
+  "tiempoTotalMin": 12,
+  "partes": [
+    {
+      "orden": 1,
+      "tipo": "LECTURA",
+      "payload": {
+        "title": "1. El dolor real: un solo servidor en hora pico",
+        "markdown": "Imagina que tu API de restaurantes corre en **un solo servidor**. Todo funciona perfecto durante el mes... hasta el viernes a las 8 PM.\n\nEntran 3,000 clientes a la vez: la CPU llega al 100%, las peticiones empiezan a dar *timeout* y si ese servidor se reinicia por un bug, **todo tu negocio se cae** (*Single Point of Failure*).\n\nLa solución es **escalar horizontalmente** (levantar 2, 3 o 10 instancias iguales de tu API) y poner delante un **Load Balancer** que actúe como recepcionista repartiendo el tráfico.",
+        "mermaidDiagram": "flowchart TD\n  Clientes[\"3,000 Clientes\"] --> LB[\"Load Balancer\"]\n  LB --> API1[\"API Instancia 1\"]\n  LB --> API2[\"API Instancia 2\"]\n  LB --> API3[\"API Instancia 3\"]",
+        "codeSnippet": null,
+        "table": null,
+        "keyTakeaway": "Un Load Balancer elimina el punto único de fallo y te permite sumar o reiniciar servidores sin que el usuario note una caída."
+      }
+    },
+    {
+      "orden": 2,
+      "tipo": "LECTURA",
+      "payload": {
+        "title": "2. Cómo funciona por debajo: L4 vs L7",
+        "markdown": "No todos los Load Balancers ven lo mismo. Se dividen según la capa del modelo OSI donde operan:\n\n- **Capa 4 (L4 — Transporte / TCP):** Solo lee **IP de origen, IP de destino y puerto**. No descifra HTTPS ni sabe qué URL pidió el usuario. Reenvía paquetes a velocidad brutal con latencia mínima.\n- **Capa 7 (L7 — Aplicación / HTTP):** Termina la conexión TLS (descifra HTTPS) y puede leer **la ruta (`/api/orders`), headers (`Authorization`), cookies y método (`POST`)**. Con eso decide a qué microservicio o grupo de servidores mandar cada petición.",
+        "mermaidDiagram": "flowchart TD\n  Req[\"HTTPS GET /api/payments\"] --> LB7[\"Load Balancer L7\"]\n  LB7 -->|\"/api/orders\"| Orders[\"Cluster Pedidos\"]\n  LB7 -->|\"/api/payments\"| Pay[\"Cluster Pagos\"]",
+        "codeSnippet": {
+          "language": "nginx",
+          "code": "upstream orders_cluster { server api1:3000; server api2:3000; }\nlocation /api/orders {\n  proxy_pass http://orders_cluster;\n}"
+        },
+        "table": {
+          "headers": ["Criterio", "L4 (TCP)", "L7 (HTTP)"],
+          "rows": [
+            ["Ve la ruta (/api/...)", "No", "Sí"],
+            ["Termina HTTPS (TLS)", "No (pasa cifrado)", "Sí"],
+            ["Latencia y CPU", "Mínima", "Un poco mayor"],
+            ["Uso típico", "DB, gaming, TCP puro", "APIs REST, WebSockets"]
+          ]
+        },
+        "keyTakeaway": "Usa L4 cuando solo importa mover bytes rápido por TCP; usa L7 cuando necesitas enrutar por URL, headers, cookies o aplicar rate limiting."
+      }
+    },
+    {
+      "orden": 3,
+      "tipo": "OPCION_MULTIPLE",
+      "payload": {
+        "question": "Tienes una API HTTPS y quieres mandar `/api/payments` al cluster de pagos, `/api/orders` al cluster de pedidos y bloquear peticiones sin header `X-API-Key`. ¿Qué Load Balancer necesitas?",
+        "options": [
+          {
+            "text": "Load Balancer L4 (TCP)",
+            "isCorrect": false,
+            "feedback": "L4 solo ve IP y puerto TCP; el tráfico HTTPS pasa cifrado y L4 no puede leer ni la ruta (/api/payments) ni el header X-API-Key."
+          },
+          {
+            "text": "Load Balancer L7 (HTTP)",
+            "isCorrect": true,
+            "feedback": "Exacto: L7 termina TLS y opera en capa HTTP, por lo que puede inspeccionar rutas y headers antes de decidir el destino."
+          },
+          {
+            "text": "DNS Round-Robin",
+            "isCorrect": false,
+            "feedback": "DNS solo devuelve IPs rotadas; no entiende rutas HTTP ni headers, y si una instancia muere sigue mandando usuarios ahí por la caché DNS."
+          }
+        ],
+        "explanation": "Cualquier regla que dependa de URL, headers, cookies o método HTTP exige un Load Balancer L7 (como Nginx, Caddy, Envoy o AWS ALB)."
+      }
+    },
+    {
+      "orden": 4,
+      "tipo": "LECTURA",
+      "payload": {
+        "title": "3. Health Checks y cómo viaja una petición en L7",
+        "markdown": "¿Cómo sabe el Load Balancer que la **Instancia 2** se colgó o está arrancando? Mediante **Health Checks** periódicos (ej. `GET /health/ready` cada 10 segundos).\n\nSi una instancia deja de responder `200 OK`, el Load Balancer **la saca automáticamente de la rotación** para no mandar tráfico a un servidor muerto.\n\nAdemás, cuando el Load Balancer reenvía la petición a tu backend, agrega el header **`X-Forwarded-For`** con la IP real del cliente (porque la conexión TCP llega desde la IP del Load Balancer, no desde el celular del usuario).",
+        "mermaidDiagram": "sequenceDiagram\n  Cliente->>LB: 1. HTTPS GET /api/orders\n  LB->>LB: 2. Descifra TLS y elige instancia sana\n  LB->>API1: 3. HTTP + X-Forwarded-For\n  API1-->>LB: 4. 200 OK JSON\n  LB-->>Cliente: 5. Respuesta HTTPS",
+        "codeSnippet": null,
+        "table": null,
+        "keyTakeaway": "Sin un endpoint /health/ready real (que verifique conexión a DB), el Load Balancer puede mandar usuarios a una instancia rota que solo responde 500."
+      }
+    },
+    {
+      "orden": 5,
+      "tipo": "ORDENAR_PASOS",
+      "payload": {
+        "prompt": "Ordena el recorrido real de una petición HTTPS que entra a tu backend detrás de un Load Balancer L7:",
+        "correctOrder": [
+          "El cliente envía la petición HTTPS al Load Balancer L7",
+          "El Load Balancer termina TLS y lee la ruta HTTP",
+          "El Load Balancer elige una instancia sana según los health checks",
+          "El Load Balancer reenvía la petición agregando X-Forwarded-For"
+        ],
+        "wrongFeedback": "Piensa en el orden físico: primero llega el paquete cifrado al LB, luego se descifra para leer la ruta, después se elige una instancia sana y al final se reenvía con la IP real.",
+        "explanation": "Un L7 siempre termina TLS antes de inspeccionar la ruta HTTP, selecciona un backend sano y reenvía agregando X-Forwarded-For para que tu API conozca la IP del cliente."
+      }
+    },
+    {
+      "orden": 6,
+      "tipo": "COMPLETAR_HUECO",
+      "payload": {
+        "prompt": "Completa la directiva de Nginx/Proxy para pasar la IP real del cliente detrás de un Load Balancer L7:",
+        "template": "proxy_set_header ___ $proxy_add_x_forwarded_for;",
+        "options": [
+          {
+            "text": "X-Forwarded-For",
+            "isCorrect": true,
+            "feedback": "Correcto: X-Forwarded-For transporta la cadena de IPs del cliente original a través del reverse proxy / Load Balancer."
+          },
+          {
+            "text": "Access-Control-Allow-Origin",
+            "isCorrect": false,
+            "feedback": "Ese header es de CORS para el navegador; no tiene nada que ver con pasar la IP real del cliente al backend."
+          },
+          {
+            "text": "Cache-Control",
+            "isCorrect": false,
+            "feedback": "Cache-Control controla el cacheo HTTP de respuestas, no la identidad IP del cliente."
+          }
+        ],
+        "explanation": "Recuerda además configurar `trust proxy` en tu backend (NestJS/Express) para confiar en `X-Forwarded-For` únicamente cuando viene de tu Load Balancer y no falsificado por un atacante."
+      }
+    },
+    {
+      "orden": 7,
+      "tipo": "LECTURA",
+      "payload": {
+        "title": "4. La trampa #1 al escalar: Estado en RAM",
+        "markdown": "Aquí es donde se rompen el 90% de las apps cuando pasan de 1 a 3 servidores detrás de un Load Balancer:\n\nSi guardas sesiones de usuario, contadores de rate limit o ubicaciones GPS en un **`new Map()` dentro de la RAM de Node.js**, pasa esto:\n- Petición 1 (Login) cae en **Instancia 1** → guarda la sesión en la RAM de Instancia 1.\n- Petición 2 (`GET /me`) el Load Balancer la manda a **Instancia 2** → **Instancia 2 no tiene esa sesión en su RAM y responde `401 Unauthorized`!**\n\n*Solución real:* Tu API debe ser **Stateless** (sin estado en memoria). Todo estado compartido vive fuera: **PostgreSQL o Redis**.",
+        "mermaidDiagram": "flowchart TD\n  User[\"Usuario\"] --> LB[\"Load Balancer\"]\n  LB --> A1[\"API 1 (Stateless)\"]\n  LB --> A2[\"API 2 (Stateless)\"]\n  A1 --> Redis[\"Redis Compartido\"]\n  A2 --> Redis",
+        "codeSnippet": null,
+        "table": null,
+        "keyTakeaway": "Nunca guardes sesiones ni rate limits en la RAM de Node.js si vas a usar múltiples instancias; externaliza el estado a Redis o PostgreSQL."
+      }
+    },
+    {
+      "orden": 8,
+      "tipo": "CAZA_BUG",
+      "payload": {
+        "prompt": "Esta API funcionaba perfecta en 1 servidor, pero al poner 3 instancias detrás de un Load Balancer los usuarios se desconectan al azar. Toca la línea culpable:",
+        "language": "typescript",
+        "code": "const activeSessions = new Map<string, string>();\nexport function createSession(token: string, userId: string) {\n  activeSessions.set(token, userId);\n}\nexport function getSession(token: string) { return activeSessions.get(token); }",
+        "bugLine": 1,
+        "wrongFeedback": "Fíjate en dónde se están almacenando las sesiones: cada instancia de Node.js tiene su propia memoria privada.",
+        "explanation": "Al guardar `activeSessions` en un `Map` en memoria RAM (línea 1), cada instancia del backend tiene sesiones distintas. Si el Load Balancer manda la siguiente petición a otra instancia, el usuario aparece desconectado. Solución: guardar sesiones en Redis o PostgreSQL."
+      }
+    },
+    {
+      "orden": 9,
+      "tipo": "EMPAREJAR",
+      "payload": {
+        "prompt": "Empareja cada concepto de Load Balancing con su función real en producción:",
+        "pairs": [
+          { "left": "Health Check (/health/ready)", "right": "Saca de rotación instancias caídas o sin DB" },
+          { "left": "Terminación TLS en L7", "right": "Descifra HTTPS para leer rutas y headers" },
+          { "left": "API Stateless + Redis", "right": "Permite que cualquier instancia atienda al usuario" }
+        ],
+        "wrongFeedback": "Piensa en qué problema resuelve cada uno: detectar servidores muertos, leer tráfico HTTPS, y compartir estado entre instancias.",
+        "explanation": "• Health Check (/health/ready): permite al Load Balancer retirar automáticamente instancias que fallan o perdieron conexión a DB.\n• Terminación TLS en L7: descifra HTTPS en el balanceador para inspeccionar URLs/headers y enrutar correctamente.\n• API Stateless + Redis: evita que el usuario pierda su sesión si el Load Balancer lo envía a otra instancia."
+      }
+    },
+    {
+      "orden": 10,
+      "tipo": "VERDADERO_FALSO",
+      "payload": {
+        "statement": "Si pones un Load Balancer L7 delante de tu API, ya puedes confiar ciegamente en cualquier header X-Forwarded-For sin configurar trust proxy.",
+        "isTrue": false,
+        "wrongFeedback": "Recuerda tu guía de seguridad: ¿qué pasa si un atacante llama directo a tu servidor o inyecta su propio X-Forwarded-For falso?",
+        "explanation": "Falso. Si tu backend acepta X-Forwarded-For de cualquier origen sin configurar `trust proxy` hacia la red/IP de tu Load Balancer, un atacante puede falsificar su IP en cada petición y saltarse tu Rate Limit."
+      }
+    }
+  ]
+}
